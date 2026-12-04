@@ -37,11 +37,13 @@ nav button.on{color:var(--ac);font-weight:700}
 #bar{position:sticky;top:0;background:var(--card);border:1px solid var(--ac);border-radius:10px;padding:8px;margin-bottom:8px}
 #toast{position:fixed;left:12px;right:12px;bottom:80px;background:#222;color:#fff;padding:12px;border-radius:10px;text-align:center;z-index:9}
 a{color:var(--ac);cursor:pointer}
+.tt{white-space:pre-wrap;word-break:break-word}.row2{border-bottom:1px solid var(--bd);padding:8px 0}
 </style></head><body>
 <h1>SUPER IA</h1>
 <main id="v"></main>
 <div id="toast" hidden></div>
 <nav>
+<button data-a="tab" data-t="chat">Chat</button>
 <button data-a="tab" data-t="relais">Relais</button>
 <button data-a="tab" data-t="archive">Archive</button>
 <button data-a="tab" data-t="importer">Importer</button>
@@ -50,7 +52,7 @@ a{color:var(--ac);cursor:pointer}
 <script>
 'use strict';
 //#core
-const AIS={claude:['Claude','https://claude.ai/new'],chatgpt:['ChatGPT','https://chatgpt.com/'],gemini:['Gemini','https://gemini.google.com/app'],deepseek:['DeepSeek','https://chat.deepseek.com/'],perplexity:['Perplexity','https://www.perplexity.ai/'],mistral:['Mistral','https://chat.mistral.ai/chat'],autre:['Autre','']};
+const AIS={claude:['Claude','https://claude.ai/new'],chatgpt:['ChatGPT','https://chatgpt.com/'],gemini:['Gemini','https://gemini.google.com/app'],deepseek:['DeepSeek','https://chat.deepseek.com/'],perplexity:['Perplexity','https://www.perplexity.ai/'],mistral:['Mistral','https://chat.mistral.ai/chat'],autre:['Autre',''],chat:['Chat SUPER IA','']};
 const aiName=k=>(AIS[k]||[k])[0];
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const norm=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
@@ -124,7 +126,7 @@ async function mkBackup(list,pw){
  const ct=await crypto.subtle.encrypt({name:'AES-GCM',iv},await kdf(pw,salt,150000),new TextEncoder().encode(json));
  return{superia:1,enc:true,salt:b64(salt),iv:b64(iv),it:150000,data:b64(new Uint8Array(ct))}}
 const fix=c=>({id:String(c.id||(c.src||'autre')+':'+rid()),src:c.src||c.source||'autre',title:cut(String(c.title||'Sans titre'),120),date:c.date||Date.now(),added:c.added||Date.now(),notes:c.notes,
- msgs:(c.msgs||c.messages||[]).map(m=>{const t=m.t??m.text??m.content;const o={r:/^(u|h)/i.test(String(m.r||m.role||m.sender||''))?'u':'a',t:typeof t==='string'?t:flat(t)};if(m.k)o.k=m.k;return o}).filter(m=>m.t)});
+ msgs:(c.msgs||c.messages||[]).map(m=>{const t=m.t??m.text??m.content;const o={r:/^(u|h)/i.test(String(m.r||m.role||m.sender||''))?'u':'a',t:typeof t==='string'?t:flat(t)};if(m.k)o.k=m.k;if(m.ai)o.ai=m.ai;return o}).filter(m=>m.t)});
 async function openBackup(o,pw){
  if(!o||!o.superia)throw Error('Ce fichier n\'est pas une sauvegarde SUPER IA');
  let s=o.data;
@@ -136,14 +138,52 @@ async function openBackup(o,pw){
   s=new TextDecoder().decode(ok)}
  const d=typeof s==='string'?JSON.parse(s):s;
  return(Array.isArray(d)?d:Object.values(d).find(Array.isArray)||[]).map(fix).filter(c=>c.msgs.length)}
+
+const PROV={gemini:{n:'Gemini',u:'https://aistudio.google.com/apikey',base:'https://generativelanguage.googleapis.com/v1beta'},groq:{n:'Groq',u:'https://console.groq.com/keys',base:'https://api.groq.com/openai/v1'},openrouter:{n:'OpenRouter',u:'https://openrouter.ai/keys',base:'https://openrouter.ai/api/v1'},mistral:{n:'Mistral',u:'https://console.mistral.ai/api-keys',base:'https://api.mistral.ai/v1'}};
+const SYS='Tu es un assistant personnel. Réponds en français, de façon claire et utile, sauf demande contraire.';
+const MEM='\n\nExtraits de mes conversations passées, à utiliser seulement s\'ils sont pertinents :\n';
+async function okj(r){if(!r.ok){let t='';try{t=(await r.text()).slice(0,160)}catch{}const e=Error('HTTP '+r.status+' '+t);e.status=r.status;throw e}return r.json()}
+const merge=ms=>{const o=[];for(const m of ms){const l=o[o.length-1];if(l&&l.role===m.role)l.content+='\n\n'+m.content;else o.push({...m})}return o};
+async function listModels(id,key,f=fetch){
+ const P=PROV[id];
+ if(id==='gemini'){const j=await okj(await f(P.base+'/models?pageSize=200',{headers:{'x-goog-api-key':key}}));return(j.models||[]).filter(m=>(m.supportedGenerationMethods||[]).includes('generateContent')).map(m=>m.name.replace('models/',''))}
+ const j=await okj(await f(P.base+'/models',{headers:{Authorization:'Bearer '+key}}));let l=j.data||[];
+ if(id==='openrouter')l=l.filter(m=>m.pricing&&Number(m.pricing.prompt)===0&&Number(m.pricing.completion)===0);
+ return l.map(m=>m.id)}
+const PREF={gemini:[/flash(?!.*(lite|image|tts|live|thinking))/,/flash/,/./],groq:[/llama-3\.3-70b/,/llama/,/./],openrouter:[/gpt-oss-120b/,/llama-3\.3-70b/,/./],mistral:[/mistral-small/,/mistral-medium/,/./]};
+const best=(id,l)=>{const ok=l.filter(m=>!/embed|whisper|guard|tts|moderation|image|ocr|audio|vision/i.test(m));for(const re of PREF[id]){const c=ok.filter(m=>re.test(m));if(c.length)return c.sort().pop()}return l[0]};
+async function ask(id,c,sys,hist,f=fetch){
+ const P=PROV[id],h=merge(hist);let r;
+ if(id==='gemini'){
+  r=await f(`${P.base}/models/${c.model}:generateContent`,{method:'POST',headers:{'x-goog-api-key':c.key,'Content-Type':'application/json'},body:JSON.stringify({systemInstruction:{parts:[{text:sys}]},contents:h.map(m=>({role:m.role==='user'?'user':'model',parts:[{text:m.content}]}))})});
+  const j=await okj(r),t=((j.candidates||[])[0]||{}).content,s=t&&t.parts?t.parts.filter(p=>!p.thought).map(p=>p.text||'').join(''):'';
+  if(!s)throw Error('Réponse vide ou bloquée');return s}
+ r=await f(P.base+'/chat/completions',{method:'POST',headers:{Authorization:'Bearer '+c.key,'Content-Type':'application/json'},body:JSON.stringify({model:c.model,messages:[{role:'system',content:sys},...h]})});
+ const j=await okj(r),s=(((j.choices||[])[0]||{}).message||{}).content;if(!s)throw Error('Réponse vide');return s}
+async function route(st,sys,hist,f=fetch,now=Date.now()){
+ const errs=[];
+ for(const id of st.order){
+  const c=st.p[id];if(!c||!c.key||!c.model)continue;
+  if((c.until||0)>now){errs.push(PROV[id].n+' en pause');continue}
+  try{const text=await ask(id,c,sys,hist,f);c.fails=0;c.until=0;return{id,text,errs}}
+  catch(e){const s=e.status;c.fails=(c.fails||0)+1;c.until=now+(s===401||s===403?36e5:Math.min(36e5,6e4*2**c.fails));
+   errs.push(PROV[id].n+' : '+(s===429?'quota atteint':s===401||s===403?'clé refusée':e.name==='TypeError'?'réseau ou CORS':String(e.message).slice(0,70)))}}
+ return{id:null,text:'',errs}}
+function recall(list,q,skip){
+ const w=[...new Set(norm(q).split(/[^a-z0-9]+/).filter(x=>x.length>4))].slice(0,8);if(!w.length)return '';
+ return list.filter(c=>c.id!==skip).map(c=>({c,s:w.reduce((a,x)=>a+(c._s.includes(x)?1:0)+(norm(c.title).includes(x)?2:0),0)})).filter(x=>x.s>=2).sort((a,b)=>b.s-a.s).slice(0,3)
+ .map(({c})=>{let b=-1,bs=0;c.msgs.forEach((m,i)=>{const n=norm(m.t),s=w.reduce((a,x)=>a+(n.includes(x)?1:0),0)+(m.k?2:0);if(s>bs){bs=s;b=i}});const q=c.msgs[b],r=q&&q.r==='u'?c.msgs[b+1]:null;return q?`- « ${c.title} » : ${cut(q.t.replace(/\s+/g,' '),400)}`+(r?` → ${cut(r.t.replace(/\s+/g,' '),400)}`:''):''}).filter(Boolean).join('\n')}
+function histOf(c,max=30000){const h=c.msgs.slice(-30).map(m=>({role:m.r==='u'?'user':'assistant',content:cut(m.t,6000)}));let n=h.reduce((a,m)=>a+m.content.length,0);while(h.length>1&&n>max)n-=h.shift().content.length;return h}
 //#endcore
 const $=s=>document.querySelector(s);
 let db,C=[];
-const S={tab:'relais',q:'',src:'',cid:null,sel:new Set(),from:'claude',to:null,doss:'',cidR:'',lim:false};
+const S={tab:'chat',chatId:null,mem:true,busy:0,q:'',src:'',cid:null,sel:new Set(),from:'claude',to:null,doss:'',cidR:'',lim:false};
 const Q=()=>{try{return JSON.parse(localStorage.getItem('sia_q')||'{}')}catch{return{}}};
 const setQ=q=>{try{localStorage.setItem('sia_q',JSON.stringify(q))}catch{}};
+const PS=()=>{let o;try{o=JSON.parse(localStorage.getItem('sia_p')||'{}')}catch{o={}}const d=['gemini','groq','openrouter','mistral'];o.order=[...(o.order||[]).filter(k=>PROV[k]),...d.filter(k=>!(o.order||[]).includes(k))];o.p=o.p||{};return o};
+const setPS=o=>{try{localStorage.setItem('sia_p',JSON.stringify(o))}catch{}};
 const limited=k=>(Q()[k]||0)>Date.now();
-const target=()=>S.to||Object.keys(AIS).filter(k=>k!=='autre'&&k!==S.from&&!limited(k))[0]||'chatgpt';
+const target=()=>S.to||Object.keys(AIS).filter(k=>k!=='autre'&&k!=='chat'&&k!==S.from&&!limited(k))[0]||'chatgpt';
 const rq=r=>new Promise((ok,ko)=>{r.onsuccess=()=>ok(r.result);r.onerror=()=>ko(r.error)});
 const idx=c=>{c._s=norm(c.title+'\n'+c.msgs.map(m=>m.t).join('\n'))};
 const strip=c=>{const{_s,...r}=c;return r};
@@ -160,15 +200,26 @@ const fd=d=>new Date(d).toLocaleDateString('fr-FR');
 const aiOpts=sel=>Object.keys(AIS).map(k=>`<option value="${k}" ${k===sel?'selected':''}>${aiName(k)}</option>`).join('');
 function render(){
  document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.t===S.tab));
- $('#v').innerHTML=S.tab==='relais'?vRelais():S.tab==='archive'?(S.cid?vConv():vArchive()):S.tab==='importer'?vImport():vData();
+ $('#v').innerHTML=S.tab==='chat'?vChat():S.tab==='relais'?vRelais():S.tab==='archive'?(S.cid?vConv():vArchive()):S.tab==='importer'?vImport():vData();
  if(S.tab==='archive'&&!S.cid)list()}
+function vChat(){
+ const st=PS(),ids=st.order.filter(i=>st.p[i]&&st.p[i].key&&st.p[i].model);
+ if(!ids.length)return `<div class=card><h3>Chat multi-IA gratuit</h3><p>Branche au moins une IA gratuite avec sa clé (2 minutes). Ensuite tu discutes ici, et l'app bascule seule sur la suivante quand un quota est atteint.</p><button class=big data-a=tab data-t=donnees>Configurer les IA</button></div>`;
+ const c=C.find(x=>x.id===S.chatId);
+ return `<div class=card><small>Ordre : ${ids.map(i=>PROV[i].n).join(' → ')}</small><br><label><input type=checkbox id=mem ${S.mem?'checked':''}> mémoire (retrouve mes anciennes conversations)</label><br><button data-a=newchat>Nouveau chat</button><button data-a=chatrel>Continuer dans Claude/ChatGPT</button></div>
+<div id=cm>${c?c.msgs.slice(-40).map(m=>`<div class="msg ${m.r}"><small>${m.r==='u'?'Moi':esc(m.ai||'IA')}</small><div class=tt>${esc(m.t)}</div></div>`).join(''):'<p class=mu>Pose ta question…</p>'}</div>
+<textarea id=cin placeholder="Écris ici…"></textarea><button class=big data-a=send>Envoyer</button>`}
+function vProv(){
+ const st=PS();
+ return `<div class=card><h3>IA connectées (gratuites)</h3><p class=mu>Une clé par fournisseur, gardée sur ce téléphone uniquement. Ordre = priorité ; en cas de quota, l'app passe à la suivante.</p>`+st.order.map((id,i)=>{const c=st.p[id]||{},P=PROV[id];
+ return `<div class=row2><b>${i+1}. ${P.n}</b> <a href="${P.u}" target=_blank rel=noopener>obtenir une clé</a> <button data-a=up data-k=${id}>↑</button><input type=password data-pk=${id} placeholder="Clé API" value="${esc(c.key||'')}"><button data-a=ptest data-k=${id}>Tester</button> <small>${c.model?'✅ '+esc(c.model):''} ${(c.until||0)>Date.now()?'⏸ en pause':''}</small>`+(c.models&&c.models.length?`<select data-pm=${id}>${c.models.map(m=>`<option ${m===c.model?'selected':''}>${esc(m)}</option>`).join('')}</select>`:'')+`</div>`}).join('')+`</div>`}
 function vRelais(){
  const t=target(),rec=C.slice().sort((a,b)=>b.date-a.date).slice(0,40);
  return `<div class=card><h3>1 · Je quitte</h3><select id=from>${aiOpts(S.from)}</select><label><input type=checkbox id=lim ${S.lim?'checked':''}> quota atteint (marquer limitée 5 h)</label></div>
 <div class=card><h3>2 · Le dossier de passage</h3><button data-a=askdoss>Copier la demande à coller dans ${aiName(S.from)}</button>
 <textarea id=doss placeholder="Colle ici le dossier écrit par l'IA…">${esc(S.doss)}</textarea>
 <p class=mu>ou reprendre une conversation archivée :</p><select id=cidr><option value="">—</option>${rec.map(c=>`<option value="${esc(c.id)}" ${c.id===S.cidR?'selected':''}>${esc(cut(c.title,45))}</option>`).join('')}</select></div>
-<div class=card><h3>3 · Je vais vers</h3><div class=chips>${Object.keys(AIS).filter(k=>k!=='autre').map(k=>`<button class="chip ${k===t?'on':''}" data-a=to data-k=${k}>${aiName(k)}${limited(k)?' ⛔':''}</button>`).join('')}</div>
+<div class=card><h3>3 · Je vais vers</h3><div class=chips>${Object.keys(AIS).filter(k=>k!=='autre'&&k!=='chat').map(k=>`<button class="chip ${k===t?'on':''}" data-a=to data-k=${k}>${aiName(k)}${limited(k)?' ⛔':''}</button>`).join('')}</div>
 <button class=big data-a=go>Copier le dossier et ouvrir ${aiName(t)}</button><p class=mu>Dernier geste manuel : coller dans la nouvelle IA.</p></div>`}
 function vArchive(){return `<div class=card><input type=search id=q placeholder='Rechercher… "phrase exacte"' value="${esc(S.q)}"><select id=src><option value="">Toutes les IA</option>${aiOpts(S.src)}</select><small id=cnt></small></div><div id=sb></div><div id=res></div>`}
 function row(c){return `<div class=row><input type=checkbox data-a=sel data-id="${esc(c.id)}" ${S.sel.has(c.id)?'checked':''}><div data-a=open data-id="${esc(c.id)}"><b>${esc(c.title)}</b><br><small>${aiName(c.src)} · ${fd(c.date)} · ${c.msgs.length} msg</small>${S.q?`<br><small>${esc(snip(c,S.q))}</small>`:''}</div></div>`}
@@ -176,10 +227,10 @@ function list(){
  const el=$('#res');if(!el)return;const r=search(C,S.q,S.src);
  el.innerHTML=(r.length?'':'<p class=mu>Aucune conversation.</p>')+r.slice(0,100).map(x=>row(x.c)).join('')+(r.length>100?`<p class=mu>${r.length-100} de plus : précise la recherche.</p>`:'');
  $('#cnt').textContent=r.length+' conversation(s)';selbar()}
-function selbar(){const b=$('#sb');if(!b)return;b.innerHTML=S.sel.size?`<div id=bar>${S.sel.size} sélectionnée(s)<br><button data-a=cpc>Copier prompt compact</button><button data-a=selrel>Relais</button><button data-a=selno>Annuler</button></div>`:''}
+function selbar(){const b=$('#sb');if(!b)return;b.innerHTML=S.sel.size?`<div id=bar>${S.sel.size} sélectionnée(s)<br><button data-a=cpc>Copier prompt compact</button><button data-a=selrel>Relais</button><br><select id=nsrc>${aiOpts('claude')}</select><button data-a=resrc>Changer l'IA</button><button data-a=selno>Annuler</button></div>`:''}
 function vConv(){
  const c=C.find(x=>x.id===S.cid);if(!c){S.cid=null;return vArchive()}
- return `<p><a data-a=back>← Retour</a></p><div class=card><h3>${esc(c.title)}</h3><small>${aiName(c.src)} · ${fd(c.date)} · ${c.msgs.length} messages</small><div><button data-a=reprise>Reprendre dans une autre IA</button><button data-a=copyall>Copier</button><button class=danger data-a=del>Supprimer</button></div></div>`
+ return `<p><a data-a=back>← Retour</a></p><div class=card><h3>${esc(c.title)}</h3><small>${aiName(c.src)} · ${fd(c.date)} · ${c.msgs.length} messages</small><div><button data-a=tochat>Continuer dans le Chat</button><button data-a=reprise>Reprendre dans une autre IA</button><button data-a=copyall>Copier</button><button class=danger data-a=del>Supprimer</button></div></div>`
  +c.msgs.slice(0,400).map((m,i)=>`<div class="msg ${m.r}"><small>${m.r==='u'?'Moi':'IA'} <button class="mk ${m.k?'on':''}" data-a=mark data-i=${i}>${m.k||'marquer'}</button></small><div class=t data-a=exp>${esc(m.t)}</div></div>`).join('')
  +(c.msgs.length>400?`<p class=mu>${c.msgs.length-400} messages de plus non affichés (inclus dans la copie).</p>`:'')}
 function vImport(){return `<div class=card><h3>Importer un export</h3><p class=mu>Claude, ChatGPT, DeepSeek (.json ou .zip), Gemini (.txt). Rien ne quitte ton téléphone.</p><input type=file id=files multiple accept=".json,.zip,.txt"><p id=st></p></div>
@@ -188,12 +239,31 @@ function vImport(){return `<div class=card><h3>Importer un export</h3><p class=m
 <input type=text id=ctitle placeholder="Titre (facultatif)"><textarea id=ctext placeholder="Colle ici…"></textarea><button data-a=cap>Enregistrer</button></div>`}
 function vData(){
  const by={};C.forEach(c=>by[c.src]=(by[c.src]||0)+1);const mx=Math.max(1,...Object.values(by)),q=Q();
- return `<div class=card><h3>Tableau de bord</h3><p>${C.length} conversations · ${C.reduce((s,c)=>s+c.msgs.length,0)} messages</p>${Object.entries(by).map(([k,n])=>`<div class=bar><span>${aiName(k)}</span><i style="width:${n/mx*70}%"></i><b>${n}</b></div>`).join('')}
+ return vProv()+`<div class=card><h3>Tableau de bord</h3><p>${C.length} conversations · ${C.reduce((s,c)=>s+c.msgs.length,0)} messages</p>${Object.entries(by).map(([k,n])=>`<div class=bar><span>${aiName(k)}</span><i style="width:${n/mx*70}%"></i><b>${n}</b></div>`).join('')}
 <p class=mu>Derniers ajouts : ${C.slice().sort((a,b)=>b.added-a.added).slice(0,4).map(c=>esc(cut(c.title,25))).join(' · ')||'aucun'}</p></div>
-<div class=card><h3>Quotas (manuel)</h3>${Object.keys(AIS).filter(k=>k!=='autre').map(k=>`<button data-a=quota data-k=${k}>${aiName(k)} : ${limited(k)?'⛔ jusqu\'à '+new Date(q[k]).toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'}):'disponible'}</button>`).join('')}</div>
+<div class=card><h3>Quotas (manuel)</h3>${Object.keys(AIS).filter(k=>k!=='autre'&&k!=='chat').map(k=>`<button data-a=quota data-k=${k}>${aiName(k)} : ${limited(k)?'⛔ jusqu\'à '+new Date(q[k]).toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'}):'disponible'}</button>`).join('')}</div>
 <div class=card><h3>Sauvegarde</h3><input type=password id=pw placeholder="Mot de passe AES-256 (facultatif)"><button data-a=bk>Sauvegarder</button><p class=mu>Restaurer (fusion, mot de passe ci-dessus si chiffrée) :</p><input type=file id=rest accept=".json"></div>
 <div class=card><button data-a=persist>Demander le stockage durable</button><button class=danger data-a=wipe>Tout effacer</button></div>`}
 const act={
+ async send(){
+  if(S.busy)return;const t=$('#cin').value.trim();if(!t)return;S.busy=1;
+  let c=C.find(x=>x.id===S.chatId);if(!c){c={id:'chat:c'+Date.now(),src:'chat',title:cut(t,60),date:Date.now(),msgs:[],added:Date.now()};S.chatId=c.id}
+  c.msgs.push({r:'u',t});await save([c]);render();$('#cm').insertAdjacentHTML('beforeend','<p class=mu>⏳ Réflexion…</p>');scrollTo(0,document.body.scrollHeight);
+  const st=PS(),mem=S.mem?recall(C,t,c.id):'',res=await route(st,SYS+(mem?MEM+mem:''),histOf(c));setPS(st);
+  if(res.id){c.msgs.push({r:'a',t:res.text,ai:PROV[res.id].n});await save([c]);if(res.errs.length)toast('Bascule vers '+PROV[res.id].n+' ('+res.errs.join(' · ')+')')}
+  else{c.msgs.pop();await save([c]);toast('Aucune IA disponible : '+res.errs.join(' · '))}
+  S.busy=0;render();if(!res.id)$('#cin').value=t;scrollTo(0,document.body.scrollHeight)},
+ newchat(){S.chatId=null;render()},
+ chatrel(){const c=C.find(x=>x.id===S.chatId);if(!c)return toast('Aucun chat en cours');S.cidR=c.id;S.from='autre';S.tab='relais';render()},
+ tochat(){const c=C.find(x=>x.id===S.cid);const n=mk('chat','c'+Date.now(),'Suite : '+c.title,Date.now(),c.msgs.slice());save([n]).then(()=>{S.chatId=n.id;S.tab='chat';S.cid=null;render();toast('Copie créée : continue ici avec les IA gratuites')})},
+ up(b){const st=PS(),i=st.order.indexOf(b.dataset.k);if(i>0){[st.order[i-1],st.order[i]]=[st.order[i],st.order[i-1]];setPS(st)}render()},
+ async ptest(b){
+  const id=b.dataset.k,st=PS(),c=st.p[id]=st.p[id]||{},k=document.querySelector(`[data-pk=${id}]`).value.trim();
+  if(!k)return toast('Colle d\'abord une clé');c.key=k;b.textContent='…';
+  try{const l=await listModels(id,k);if(!l.length)throw Error('aucun modèle');c.models=l.slice().sort();c.model=best(id,l);c.until=0;c.fails=0;setPS(st);toast(PROV[id].n+' connecté : '+c.model)}
+  catch(e){setPS(st);toast(PROV[id].n+' : '+(e.status===401||e.status===403?'clé refusée':e.name==='TypeError'?'bloqué (réseau ou CORS)':e.message))}
+  render()},
+ async resrc(){const k=$('#nsrc').value,l=C.filter(c=>S.sel.has(c.id));l.forEach(c=>c.src=k);await save(l);S.sel.clear();list();toast(l.length+' conversation(s) → '+aiName(k))},
  tab(b){S.tab=b.dataset.t;S.cid=null;render()},
  askdoss(){copy(DOSS).then(()=>toast('Colle-le dans '+aiName(S.from)+', puis recopie sa réponse ici'))},
  to(b){S.to=b.dataset.k;render()},
@@ -242,6 +312,9 @@ document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(b&
 document.addEventListener('input',e=>{const i=e.target.id;if(i==='doss')S.doss=e.target.value;else if(i==='q'){S.q=e.target.value;clearTimeout(S.tm);S.tm=setTimeout(list,250)}});
 document.addEventListener('change',async e=>{
  const t=e.target,i=t.id;
+ if(t.dataset.pk){const st=PS();(st.p[t.dataset.pk]=st.p[t.dataset.pk]||{}).key=t.value.trim();setPS(st);return}
+ if(t.dataset.pm){const st=PS();st.p[t.dataset.pm].model=t.value;setPS(st);return}
+ if(i==='mem'){S.mem=t.checked;return}
  if(i==='from'){S.from=t.value;render()}else if(i==='lim')S.lim=t.checked;else if(i==='cidr')S.cidR=t.value;
  else if(i==='src'){S.src=t.value;list()}
  else if(i==='files'){await doImport([...t.files]);t.value=''}
