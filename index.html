@@ -1,0 +1,251 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#c2410c">
+<title>SUPER IA</title>
+<style>
+:root{--bg:#f6f5f2;--card:#fff;--tx:#1d1d1f;--mu:#6b6b70;--ac:#c2410c;--bd:#e3e1dc}
+@media(prefers-color-scheme:dark){:root{--bg:#161618;--card:#222226;--tx:#ececee;--mu:#9a9aa2;--ac:#fb923c;--bd:#33333a}}
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.45 system-ui,sans-serif;background:var(--bg);color:var(--tx);padding-bottom:84px}
+main{max-width:720px;margin:auto;padding:12px}
+h1{font-size:18px;margin:0;padding:12px;max-width:720px;margin:auto}
+h3{margin:0 0 8px;font-size:16px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:12px;margin-bottom:10px}
+.mu,small{color:var(--mu)}
+button,select,input,textarea{font:inherit;color:var(--tx);background:var(--bg);border:1px solid var(--bd);border-radius:8px;padding:9px 11px;max-width:100%}
+textarea{width:100%;min-height:130px;margin:8px 0}
+input[type=text],input[type=search],input[type=password],select{width:100%;margin:4px 0}
+input[type=checkbox]{width:20px;height:20px;padding:0}
+button{cursor:pointer;margin:3px 3px 3px 0}
+button.big{width:100%;background:var(--ac);color:#fff;border:0;font-weight:600;padding:13px;margin-top:10px}
+button.danger{color:#c00}
+.chips{display:flex;flex-wrap:wrap;gap:4px}
+.chip.on{background:var(--ac);color:#fff;border-color:var(--ac)}
+.row{display:flex;gap:10px;align-items:flex-start;padding:10px 4px;border-bottom:1px solid var(--bd)}
+.row>div{flex:1;min-width:0;cursor:pointer}
+.msg{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:8px 10px;margin:6px 0}
+.msg.u{margin-left:24px;border-color:var(--ac)}
+.t{white-space:pre-wrap;word-break:break-word;max-height:9em;overflow:hidden;cursor:pointer}
+.t.x{max-height:none}
+.mk{font-size:12px;padding:2px 8px}.mk.on{background:var(--ac);color:#fff}
+.bar{display:flex;align-items:center;gap:8px;margin:4px 0}
+.bar span{width:84px}.bar i{height:10px;background:var(--ac);border-radius:5px;min-width:3px}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:var(--card);border-top:1px solid var(--bd);padding-bottom:env(safe-area-inset-bottom)}
+nav button{flex:1;border:0;border-radius:0;background:none;padding:14px 4px;margin:0}
+nav button.on{color:var(--ac);font-weight:700}
+#bar{position:sticky;top:0;background:var(--card);border:1px solid var(--ac);border-radius:10px;padding:8px;margin-bottom:8px}
+#toast{position:fixed;left:12px;right:12px;bottom:80px;background:#222;color:#fff;padding:12px;border-radius:10px;text-align:center;z-index:9}
+a{color:var(--ac);cursor:pointer}
+</style></head><body>
+<h1>SUPER IA</h1>
+<main id="v"></main>
+<div id="toast" hidden></div>
+<nav>
+<button data-a="tab" data-t="relais">Relais</button>
+<button data-a="tab" data-t="archive">Archive</button>
+<button data-a="tab" data-t="importer">Importer</button>
+<button data-a="tab" data-t="donnees">Données</button>
+</nav>
+<script>
+'use strict';
+//#core
+const AIS={claude:['Claude','https://claude.ai/new'],chatgpt:['ChatGPT','https://chatgpt.com/'],gemini:['Gemini','https://gemini.google.com/app'],deepseek:['DeepSeek','https://chat.deepseek.com/'],perplexity:['Perplexity','https://www.perplexity.ai/'],mistral:['Mistral','https://chat.mistral.ai/chat'],autre:['Autre','']};
+const aiName=k=>(AIS[k]||[k])[0];
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const norm=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+const rid=()=>Math.random().toString(36).slice(2,10);
+const cut=(s,n)=>s.length>n?s.slice(0,n)+'…':s;
+const ts=v=>{if(!v)return Date.now();if(typeof v==='number')return v<1e11?v*1000:v;const t=Date.parse(v);return isNaN(t)?Date.now():t};
+const mk=(src,id,title,date,msgs)=>({id:src+':'+id,src,title:cut(String(title||'Sans titre'),120),date:date||Date.now(),msgs:msgs.filter(m=>m&&typeof m.t==='string'&&m.t.trim()).map(m=>({r:m.r,t:m.t.trim()})),added:Date.now()});
+const flat=v=>typeof v==='string'?v:Array.isArray(v)?v.map(flat).filter(Boolean).join('\n'):v&&typeof v==='object'?(typeof v.text==='string'?v.text:Object.values(v).map(flat).filter(Boolean).join('\n')):'';
+const pick=(o,re)=>{for(const k in o)if(re.test(k)){const s=flat(o[k]);if(s)return s}return ''};
+const role=m=>{const r=String((m.author&&m.author.role)||m.role||m.sender||(m.fragments&&m.fragments[0]&&m.fragments[0].type)||'');return /user|human|request/i.test(r)?'u':/assistant|response|model|bot/i.test(r)?'a':null};
+const text=m=>{const c=m.content;if(c&&Array.isArray(c.parts))return c.parts.filter(p=>typeof p==='string').join('\n');if(typeof c==='string')return c;if(typeof m.text==='string')return m.text;if(Array.isArray(m.fragments))return m.fragments.filter(f=>!/think/i.test(f.type)).map(f=>f.content||'').join('\n');return ''};
+function parseOne(x,name){
+ if(!x||typeof x!=='object'||Array.isArray(x))return null;
+ const cm=x.chat_messages;
+ if(Array.isArray(cm)&&(!cm.length||cm[0].sender))
+  return mk('claude',x.uuid||rid(),x.name,ts(x.created_at),cm.map(m=>({r:m.sender==='human'?'u':'a',t:m.text||(m.content||[]).filter(b=>b.type==='text').map(b=>b.text).join('\n')})));
+ if(Array.isArray(x.conversation_turns)){
+  const ms=[];x.conversation_turns.forEach(t=>{const u=pick(t,/user|prompt|request|query/i),a=pick(t,/model|response|answer|reply|gemini/i);if(u)ms.push({r:'u',t:u});if(a)ms.push({r:'a',t:a})});
+  return mk('gemini',x.id||x.conversation_id||rid(),x.title||x.name||name,ts(x.created||x.create_time),ms)}
+ let M=x.mapping;const l=x.messages||cm;
+ if(!M&&Array.isArray(l)&&l.length&&l.some(m=>m&&m.parent_id!=null)){M={};l.forEach((m,i)=>{M[m.message_id??m.id??i]={message:m,parent:m.parent_id}})}
+ if(M&&typeof M==='object'){
+  const par=n=>{const p=n.parent??n.parent_id;return p==null?null:String(p)};
+  let id=x.current_node??x.current_message_id;id=id==null?null:String(id);
+  if(id==null||!M[id]){const ps=new Set(Object.values(M).map(par));id=Object.keys(M).filter(k=>!ps.has(k)).pop()}
+  const ch=[],seen=new Set();
+  while(id!=null&&M[id]&&!seen.has(id)){seen.add(id);ch.push(M[id]);id=par(M[id])}
+  const ms=ch.reverse().map(n=>n.message).filter(Boolean).map(m=>({r:role(m),t:text(m)})).filter(m=>m.r);
+  const gpt=x.current_node!==undefined||x.conversation_id;
+  const cs=x.chat_session||{};
+  return mk(gpt?'chatgpt':'deepseek',x.conversation_id||x.id||cs.id||rid(),x.title||cs.title,ts(x.create_time||x.inserted_at||cs.inserted_at||x.updated_at),ms)}
+ if(Array.isArray(l)&&l.length&&l.every(m=>m&&typeof m==='object')){
+  const ms=l.map(m=>({r:role(m),t:text(m)})).filter(m=>m.r);
+  if(ms.length)return mk('autre',x.id||rid(),x.title||x.name||name,ts(x.create_time||x.created_at),ms)}
+ return null}
+function parseObj(o,name){const a=Array.isArray(o)?o:o&&Array.isArray(o.conversations)?o.conversations:[o];return a.map(x=>parseOne(x,name)).filter(c=>c&&c.msgs.length)}
+function parseText(name,t,zip){let o;try{o=JSON.parse(t)}catch{return zip||/\.json$/i.test(name)||t.trim().length<20?[]:[mk('autre',rid(),name.replace(/\.[^.]+$/,''),Date.now(),[{r:'a',t}])]}return parseObj(o,name)}
+async function unzip(buf){
+ const v=new DataView(buf),u=new Uint8Array(buf);let e=-1;
+ for(let i=buf.byteLength-22;i>=Math.max(0,buf.byteLength-70000);i--)if(v.getUint32(i,true)===0x06054b50){e=i;break}
+ if(e<0)throw Error('ZIP illisible');
+ const n=v.getUint16(e+10,true);let p=v.getUint32(e+16,true);const out=[];
+ for(let i=0;i<n;i++){
+  if(v.getUint32(p,true)!==0x02014b50)break;
+  const m=v.getUint16(p+10,true),cs=v.getUint32(p+20,true),nl=v.getUint16(p+28,true),xl=v.getUint16(p+30,true),cl=v.getUint16(p+32,true),off=v.getUint32(p+42,true);
+  const name=new TextDecoder().decode(u.subarray(p+46,p+46+nl));p+=46+nl+xl+cl;
+  if(name.endsWith('/'))continue;
+  const lo=off+30+v.getUint16(off+26,true)+v.getUint16(off+28,true);
+  out.push({name,m,data:u.subarray(lo,lo+cs)})}
+ return out}
+const inflate=async e=>e.m===0?e.data:new Uint8Array(await new Response(new Blob([e.data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+function search(list,q,src){
+ const ex=[...q.matchAll(/"([^"]+)"/g)].map(m=>norm(m[1])),w=norm(q.replace(/"[^"]*"/g,' ')).split(/\s+/).filter(Boolean),all=[...ex,...w];
+ return list.filter(c=>(!src||c.src===src)&&all.every(x=>c._s.includes(x))).map(c=>{let sc=0;const tn=norm(c.title);all.forEach(x=>{if(tn.includes(x))sc+=5;sc+=Math.min(10,c._s.split(x).length-1)});return{c,sc}}).sort((a,b)=>b.sc-a.sc||b.c.date-a.c.date)}
+function snip(c,q){const x=norm(q.replace(/"/g,' ')).split(/\s+/).filter(Boolean)[0];if(!x)return '';for(const m of c.msgs){const i=norm(m.t).indexOf(x);if(i>=0)return (i>50?'…':'')+m.t.slice(Math.max(0,i-50),i+90).replace(/\s+/g,' ')+'…'}return ''}
+const DOSS='Rédige un dossier de passage pour qu\'une autre IA reprenne cette conversation sans rien perdre. Format exact :\n## OBJECTIF\n## DÉCISIONS PRISES\n## CONTRAINTES ET PRÉFÉRENCES\n## ÉTAT ACTUEL ET PROCHAINE ÉTAPE\nSois factuel, n\'invente rien, moins de 600 mots, texte brut copiable.';
+const wrap=(d,from)=>`Je reprends une conversation commencée avec ${from}. Voici le dossier de passage. Lis-le, résume en 2 lignes ce que tu as compris, puis poursuis à partir de « état actuel » sans me reposer les questions déjà tranchées.\n\n---\n${d}\n---`;
+function compact(list,max=12000){
+ const L=Math.max(300,Math.floor(max/list.length/7));let o='Contexte repris de mes conversations précédentes avec d\'autres IA :\n';
+ for(const c of list){
+  o+=`\n### ${c.title} (${aiName(c.src)}, ${new Date(c.date).toLocaleDateString('fr-FR')})\n`;
+  const k=c.msgs.filter(m=>m.k);if(k.length)o+='Points marqués :\n'+k.map(m=>`- [${m.k}] ${cut(m.t,L/2)}`).join('\n')+'\n';
+  o+='Derniers échanges :\n'+c.msgs.slice(-6).map(m=>`${m.r==='u'?'Moi':'IA'} : ${cut(m.t,L)}`).join('\n')+'\n'}
+ return o}
+const b64=u=>{let s='';for(let i=0;i<u.length;i+=32768)s+=String.fromCharCode.apply(null,u.subarray(i,i+32768));return btoa(s)};
+const unb64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+const kdf=async(pw,salt,it)=>crypto.subtle.deriveKey({name:'PBKDF2',salt,iterations:it,hash:'SHA-256'},await crypto.subtle.importKey('raw',new TextEncoder().encode(pw),'PBKDF2',false,['deriveKey']),{name:'AES-GCM',length:256},false,['encrypt','decrypt']);
+async function mkBackup(list,pw){
+ const json=JSON.stringify(list);if(!pw)return{superia:1,enc:false,data:json};
+ const salt=crypto.getRandomValues(new Uint8Array(16)),iv=crypto.getRandomValues(new Uint8Array(12));
+ const ct=await crypto.subtle.encrypt({name:'AES-GCM',iv},await kdf(pw,salt,150000),new TextEncoder().encode(json));
+ return{superia:1,enc:true,salt:b64(salt),iv:b64(iv),it:150000,data:b64(new Uint8Array(ct))}}
+const fix=c=>({id:String(c.id||(c.src||'autre')+':'+rid()),src:c.src||c.source||'autre',title:cut(String(c.title||'Sans titre'),120),date:c.date||Date.now(),added:c.added||Date.now(),notes:c.notes,
+ msgs:(c.msgs||c.messages||[]).map(m=>{const t=m.t??m.text??m.content;const o={r:/^(u|h)/i.test(String(m.r||m.role||m.sender||''))?'u':'a',t:typeof t==='string'?t:flat(t)};if(m.k)o.k=m.k;return o}).filter(m=>m.t)});
+async function openBackup(o,pw){
+ if(!o||!o.superia)throw Error('Ce fichier n\'est pas une sauvegarde SUPER IA');
+ let s=o.data;
+ if(o.enc){
+  if(!pw)throw Error('Mot de passe requis');
+  const salt=unb64(o.salt),iv=unb64(o.iv),ct=unb64(o.data);let ok=null;
+  for(const it of new Set([o.it,150000,100000,200000,250000,300000,310000,600000,10000,1000])){if(!it)continue;try{ok=await crypto.subtle.decrypt({name:'AES-GCM',iv},await kdf(pw,salt,it),ct);break}catch{}}
+  if(!ok)throw Error('Mot de passe incorrect, ou format de sauvegarde inconnu');
+  s=new TextDecoder().decode(ok)}
+ const d=typeof s==='string'?JSON.parse(s):s;
+ return(Array.isArray(d)?d:Object.values(d).find(Array.isArray)||[]).map(fix).filter(c=>c.msgs.length)}
+//#endcore
+const $=s=>document.querySelector(s);
+let db,C=[];
+const S={tab:'relais',q:'',src:'',cid:null,sel:new Set(),from:'claude',to:null,doss:'',cidR:'',lim:false};
+const Q=()=>{try{return JSON.parse(localStorage.getItem('sia_q')||'{}')}catch{return{}}};
+const setQ=q=>{try{localStorage.setItem('sia_q',JSON.stringify(q))}catch{}};
+const limited=k=>(Q()[k]||0)>Date.now();
+const target=()=>S.to||Object.keys(AIS).filter(k=>k!=='autre'&&k!==S.from&&!limited(k))[0]||'chatgpt';
+const rq=r=>new Promise((ok,ko)=>{r.onsuccess=()=>ok(r.result);r.onerror=()=>ko(r.error)});
+const idx=c=>{c._s=norm(c.title+'\n'+c.msgs.map(m=>m.t).join('\n'))};
+const strip=c=>{const{_s,...r}=c;return r};
+const dbOpen=()=>new Promise((ok,ko)=>{const r=indexedDB.open('superia',1);r.onupgradeneeded=()=>r.result.createObjectStore('conv',{keyPath:'id'});r.onsuccess=()=>{db=r.result;ok()};r.onerror=()=>ko(r.error)});
+async function save(list){
+ const old=new Map(C.map(c=>[c.id,c]));
+ list.forEach(c=>{const o=old.get(c.id);if(o&&o!==c){c.msgs.forEach((m,i)=>{const p=o.msgs[i];if(p&&p.t===m.t&&p.k)m.k=p.k});if(o.notes&&!c.notes)c.notes=o.notes}idx(c)});
+ await new Promise((ok,ko)=>{const t=db.transaction('conv','readwrite'),s=t.objectStore('conv');list.forEach(c=>s.put(strip(c)));t.oncomplete=ok;t.onerror=t.onabort=()=>ko(t.error)});
+ list.forEach(c=>old.set(c.id,c));C=[...old.values()]}
+function toast(s){const t=$('#toast');t.textContent=s;t.hidden=false;clearTimeout(toast.t);toast.t=setTimeout(()=>t.hidden=true,3500)}
+async function copy(s){try{await navigator.clipboard.writeText(s)}catch{const a=document.createElement('textarea');a.value=s;document.body.appendChild(a);a.select();document.execCommand('copy');a.remove()}}
+function dl(name,txt){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([txt],{type:'application/json'}));a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4e4)}
+const fd=d=>new Date(d).toLocaleDateString('fr-FR');
+const aiOpts=sel=>Object.keys(AIS).map(k=>`<option value="${k}" ${k===sel?'selected':''}>${aiName(k)}</option>`).join('');
+function render(){
+ document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.t===S.tab));
+ $('#v').innerHTML=S.tab==='relais'?vRelais():S.tab==='archive'?(S.cid?vConv():vArchive()):S.tab==='importer'?vImport():vData();
+ if(S.tab==='archive'&&!S.cid)list()}
+function vRelais(){
+ const t=target(),rec=C.slice().sort((a,b)=>b.date-a.date).slice(0,40);
+ return `<div class=card><h3>1 · Je quitte</h3><select id=from>${aiOpts(S.from)}</select><label><input type=checkbox id=lim ${S.lim?'checked':''}> quota atteint (marquer limitée 5 h)</label></div>
+<div class=card><h3>2 · Le dossier de passage</h3><button data-a=askdoss>Copier la demande à coller dans ${aiName(S.from)}</button>
+<textarea id=doss placeholder="Colle ici le dossier écrit par l'IA…">${esc(S.doss)}</textarea>
+<p class=mu>ou reprendre une conversation archivée :</p><select id=cidr><option value="">—</option>${rec.map(c=>`<option value="${esc(c.id)}" ${c.id===S.cidR?'selected':''}>${esc(cut(c.title,45))}</option>`).join('')}</select></div>
+<div class=card><h3>3 · Je vais vers</h3><div class=chips>${Object.keys(AIS).filter(k=>k!=='autre').map(k=>`<button class="chip ${k===t?'on':''}" data-a=to data-k=${k}>${aiName(k)}${limited(k)?' ⛔':''}</button>`).join('')}</div>
+<button class=big data-a=go>Copier le dossier et ouvrir ${aiName(t)}</button><p class=mu>Dernier geste manuel : coller dans la nouvelle IA.</p></div>`}
+function vArchive(){return `<div class=card><input type=search id=q placeholder='Rechercher… "phrase exacte"' value="${esc(S.q)}"><select id=src><option value="">Toutes les IA</option>${aiOpts(S.src)}</select><small id=cnt></small></div><div id=sb></div><div id=res></div>`}
+function row(c){return `<div class=row><input type=checkbox data-a=sel data-id="${esc(c.id)}" ${S.sel.has(c.id)?'checked':''}><div data-a=open data-id="${esc(c.id)}"><b>${esc(c.title)}</b><br><small>${aiName(c.src)} · ${fd(c.date)} · ${c.msgs.length} msg</small>${S.q?`<br><small>${esc(snip(c,S.q))}</small>`:''}</div></div>`}
+function list(){
+ const el=$('#res');if(!el)return;const r=search(C,S.q,S.src);
+ el.innerHTML=(r.length?'':'<p class=mu>Aucune conversation.</p>')+r.slice(0,100).map(x=>row(x.c)).join('')+(r.length>100?`<p class=mu>${r.length-100} de plus : précise la recherche.</p>`:'');
+ $('#cnt').textContent=r.length+' conversation(s)';selbar()}
+function selbar(){const b=$('#sb');if(!b)return;b.innerHTML=S.sel.size?`<div id=bar>${S.sel.size} sélectionnée(s)<br><button data-a=cpc>Copier prompt compact</button><button data-a=selrel>Relais</button><button data-a=selno>Annuler</button></div>`:''}
+function vConv(){
+ const c=C.find(x=>x.id===S.cid);if(!c){S.cid=null;return vArchive()}
+ return `<p><a data-a=back>← Retour</a></p><div class=card><h3>${esc(c.title)}</h3><small>${aiName(c.src)} · ${fd(c.date)} · ${c.msgs.length} messages</small><div><button data-a=reprise>Reprendre dans une autre IA</button><button data-a=copyall>Copier</button><button class=danger data-a=del>Supprimer</button></div></div>`
+ +c.msgs.slice(0,400).map((m,i)=>`<div class="msg ${m.r}"><small>${m.r==='u'?'Moi':'IA'} <button class="mk ${m.k?'on':''}" data-a=mark data-i=${i}>${m.k||'marquer'}</button></small><div class=t data-a=exp>${esc(m.t)}</div></div>`).join('')
+ +(c.msgs.length>400?`<p class=mu>${c.msgs.length-400} messages de plus non affichés (inclus dans la copie).</p>`:'')}
+function vImport(){return `<div class=card><h3>Importer un export</h3><p class=mu>Claude, ChatGPT, DeepSeek (.json ou .zip), Gemini (.txt). Rien ne quitte ton téléphone.</p><input type=file id=files multiple accept=".json,.zip,.txt"><p id=st></p></div>
+<div class=card><h3>Capturer un texte</h3><select id=csrc>${aiOpts('claude')}</select><select id=crole><option value=a>Réponse de l'IA</option><option value=u>Mon message</option></select>
+<select id=cto><option value="">Nouvelle conversation</option>${C.slice().sort((a,b)=>b.date-a.date).slice(0,30).map(c=>`<option value="${esc(c.id)}">Ajouter à : ${esc(cut(c.title,35))}</option>`).join('')}</select>
+<input type=text id=ctitle placeholder="Titre (facultatif)"><textarea id=ctext placeholder="Colle ici…"></textarea><button data-a=cap>Enregistrer</button></div>`}
+function vData(){
+ const by={};C.forEach(c=>by[c.src]=(by[c.src]||0)+1);const mx=Math.max(1,...Object.values(by)),q=Q();
+ return `<div class=card><h3>Tableau de bord</h3><p>${C.length} conversations · ${C.reduce((s,c)=>s+c.msgs.length,0)} messages</p>${Object.entries(by).map(([k,n])=>`<div class=bar><span>${aiName(k)}</span><i style="width:${n/mx*70}%"></i><b>${n}</b></div>`).join('')}
+<p class=mu>Derniers ajouts : ${C.slice().sort((a,b)=>b.added-a.added).slice(0,4).map(c=>esc(cut(c.title,25))).join(' · ')||'aucun'}</p></div>
+<div class=card><h3>Quotas (manuel)</h3>${Object.keys(AIS).filter(k=>k!=='autre').map(k=>`<button data-a=quota data-k=${k}>${aiName(k)} : ${limited(k)?'⛔ jusqu\'à '+new Date(q[k]).toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'}):'disponible'}</button>`).join('')}</div>
+<div class=card><h3>Sauvegarde</h3><input type=password id=pw placeholder="Mot de passe AES-256 (facultatif)"><button data-a=bk>Sauvegarder</button><p class=mu>Restaurer (fusion, mot de passe ci-dessus si chiffrée) :</p><input type=file id=rest accept=".json"></div>
+<div class=card><button data-a=persist>Demander le stockage durable</button><button class=danger data-a=wipe>Tout effacer</button></div>`}
+const act={
+ tab(b){S.tab=b.dataset.t;S.cid=null;render()},
+ askdoss(){copy(DOSS).then(()=>toast('Colle-le dans '+aiName(S.from)+', puis recopie sa réponse ici'))},
+ to(b){S.to=b.dataset.k;render()},
+ async go(){
+  const to=target(),c=S.cidR&&C.find(x=>x.id===S.cidR),d=S.doss.trim()||(c?compact([c]):'');
+  if(!d)return toast('Colle un dossier ou choisis une conversation');
+  if(S.lim){const q=Q();q[S.from]=Date.now()+5*36e5;setQ(q)}
+  await copy(wrap(d,aiName(S.from)));
+  if(S.doss.trim())await save([mk(S.from,'p'+Date.now(),'Dossier de passage → '+aiName(to),Date.now(),[{r:'a',t:d}])]);
+  S.doss='';S.lim=false;render();toast('Copié : colle-le dans '+aiName(to));
+  if(AIS[to][1])window.open(AIS[to][1],'_blank')},
+ sel(b){b.checked?S.sel.add(b.dataset.id):S.sel.delete(b.dataset.id);selbar()},
+ open(b){S.cid=b.dataset.id;render();scrollTo(0,0)},
+ back(){S.cid=null;render()},
+ selno(){S.sel.clear();list()},
+ async cpc(){await copy(compact(C.filter(c=>S.sel.has(c.id))));toast('Prompt compact copié')},
+ selrel(){S.cidR=[...S.sel][0];S.tab='relais';render()},
+ reprise(){S.cidR=S.cid;S.from=(C.find(x=>x.id===S.cid)||{}).src||'claude';S.tab='relais';S.cid=null;render()},
+ async copyall(){const c=C.find(x=>x.id===S.cid);await copy(c.msgs.map(m=>(m.r==='u'?'Moi : ':'IA : ')+m.t).join('\n\n'));toast('Conversation copiée')},
+ async del(){if(!confirm('Supprimer cette conversation ?'))return;await new Promise((ok,ko)=>{const t=db.transaction('conv','readwrite');t.objectStore('conv').delete(S.cid);t.oncomplete=ok;t.onerror=()=>ko(t.error)});C=C.filter(c=>c.id!==S.cid);S.sel.delete(S.cid);S.cid=null;render()},
+ async mark(b){const c=C.find(x=>x.id===S.cid),m=c.msgs[+b.dataset.i],L=['','décision','hypothèse','contradiction','source'],n=L[(L.indexOf(m.k||'')+1)%L.length];if(n)m.k=n;else delete m.k;b.textContent=n||'marquer';b.classList.toggle('on',!!n);await save([c])},
+ exp(b){b.classList.toggle('x')},
+ async cap(){
+  const t=$('#ctext').value.trim();if(!t)return toast('Rien à enregistrer');
+  const to=$('#cto').value,r=$('#crole').value;
+  if(to){const c=C.find(x=>x.id===to);c.msgs.push({r,t});await save([c])}
+  else await save([mk($('#csrc').value,'c'+Date.now(),$('#ctitle').value||t.split('\n')[0],Date.now(),[{r,t}])]);
+  toast('Enregistré');render()},
+ quota(b){const q=Q(),k=b.dataset.k;if(limited(k))delete q[k];else q[k]=Date.now()+5*36e5;setQ(q);render()},
+ async bk(){try{dl(`SUPER_IA_${new Date().toISOString().slice(0,16).replace(/[:T]/g,'-')}.json`,JSON.stringify(await mkBackup(C.map(strip),$('#pw').value)));toast('Sauvegarde créée')}catch(e){toast('Erreur : '+e.message)}},
+ async persist(){toast(navigator.storage&&navigator.storage.persist&&await navigator.storage.persist()?'Stockage durable accordé':'Non accordé par le navigateur')},
+ async wipe(){if(!confirm('Tout effacer ? Pense à sauvegarder avant.'))return;await new Promise((ok,ko)=>{const t=db.transaction('conv','readwrite');t.objectStore('conv').clear();t.oncomplete=ok;t.onerror=()=>ko(t.error)});C=[];S.sel.clear();render()}
+};
+async function doImport(files){
+ const st=$('#st');let n=0,m=0,bad=0;
+ for(const f of files){
+  st.textContent='Lecture de '+f.name+'…';const z=/\.zip$/i.test(f.name);
+  try{
+   const items=[];
+   if(z){for(const e of await unzip(await f.arrayBuffer()))if(/\.(json|txt)$/i.test(e.name))items.push([e.name,new TextDecoder().decode(await inflate(e))])}
+   else items.push([f.name,await f.text()]);
+   for(const[nm,t]of items){const r=parseText(nm,t,z);if(r.length){await save(r);n+=r.length;m+=r.reduce((s,c)=>s+c.msgs.length,0)}else if(!z)bad++}
+  }catch(e){bad++;console.error(e)}}
+ st.textContent=`✅ ${n} conversation(s), ${m} messages importés`+(bad?` · ⚠️ ${bad} fichier(s) non reconnu(s)`:'')}
+document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(b&&act[b.dataset.a])act[b.dataset.a](b)});
+document.addEventListener('input',e=>{const i=e.target.id;if(i==='doss')S.doss=e.target.value;else if(i==='q'){S.q=e.target.value;clearTimeout(S.tm);S.tm=setTimeout(list,250)}});
+document.addEventListener('change',async e=>{
+ const t=e.target,i=t.id;
+ if(i==='from'){S.from=t.value;render()}else if(i==='lim')S.lim=t.checked;else if(i==='cidr')S.cidR=t.value;
+ else if(i==='src'){S.src=t.value;list()}
+ else if(i==='files'){await doImport([...t.files]);t.value=''}
+ else if(i==='rest'&&t.files[0]){
+  try{const r=await openBackup(JSON.parse(await t.files[0].text()),$('#pw').value);await save(r);toast(r.length+' conversation(s) restaurée(s)');render()}catch(er){toast('Erreur : '+er.message)}t.value=''}});
+dbOpen().then(()=>rq(db.transaction('conv').objectStore('conv').getAll())).then(r=>{C=r;C.forEach(idx);render()}).catch(()=>{$('#v').innerHTML='<div class=card>Stockage indisponible (navigation privée ?). Ouvre la page dans Chrome en mode normal.</div>'});
+</script></body></html>
